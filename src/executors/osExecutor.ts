@@ -238,3 +238,83 @@ export async function openFile(filePath: string): Promise<void> {
     console.error(`[executor] openFile '${safe}' error:`, err)
   }
 }
+
+// ─── 10. Generate Code ─────────────────────────────────────────────────────────
+
+export async function generateCode(prompt: string, filename?: string): Promise<void> {
+  console.log('[executor] Executing generateCode:', prompt, filename)
+
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        messages: [
+          { role: 'system', content: 'You are a master coder. Output ONLY the raw code for the requested functionality. NO markdown formatting, NO backticks, NO explanations, NO surrounding text. Just the exact raw text that should be written to the file.' },
+          { role: 'user', content: prompt },
+        ],
+        temperature: 0.2,
+        max_tokens: 2000,
+      }),
+    })
+
+    if (!res.ok) {
+      console.error('[executor] generateCode API error:', await res.text())
+      return
+    }
+
+    const data = await res.json() as { choices: Array<{ message: { content: string } }> }
+    let code = data.choices[0].message.content.trim()
+
+    // Remove any accidental markdown blocks that the LLM might stubbornly include
+    if (code.startsWith('\`\`\`')) {
+      const lines = code.split('\\n')
+      lines.shift()
+      if (lines[lines.length - 1].trim() === '\`\`\`') lines.pop()
+      code = lines.join('\\n')
+    }
+
+    const fs = require('fs')
+    const path = require('path')
+
+    let safeFilename = ''
+    if (filename) {
+      safeFilename = filename.replace(/['"`;|&<>]/g, '').trim()
+    } else {
+      let ext = '.txt'
+      const p = prompt.toLowerCase()
+      if (p.includes('cpp') || p.includes('c++')) ext = '.cpp'
+      else if (p.includes(' c ') || p.endsWith(' c')) ext = '.c'
+      else if (p.includes('python') || p.includes('.py')) ext = '.py'
+      else if (p.includes('javascript') || p.includes(' js ')) ext = '.js'
+      else if (p.includes('typescript') || p.includes(' ts ')) ext = '.ts'
+      else if (p.includes('html')) ext = '.html'
+      
+      safeFilename = 'generated_code_' + Date.now().toString().slice(-6) + ext
+    }
+
+    const desktopFolder = path.join(process.env.USERPROFILE || '', 'Desktop', 'IntentOS_Projects')
+    
+    if (!fs.existsSync(desktopFolder)) {
+      fs.mkdirSync(desktopFolder, { recursive: true })
+    }
+
+    const fullPath = path.join(desktopFolder, safeFilename)
+    fs.writeFileSync(fullPath, code, 'utf-8')
+    console.log(`[executor] generateCode: wrote ${code.length} bytes to ${fullPath}`)
+
+    // Open it in VS Code as requested
+    try {
+      await run(`code "${fullPath}"`)
+    } catch {
+      await openFile(fullPath)
+    }
+
+  } catch (err) {
+    console.error('[executor] generateCode error:', err)
+  }
+}

@@ -10,11 +10,13 @@ export type ActionType =
   | 'search_youtube'
   | 'search_web'
   | 'kill_app'
+  | 'generate_code'
 
 export interface IntentAction {
   type: ActionType
   payload: string | number
   reason: string
+  targetFilePath?: string
 }
 
 export interface IntentResult {
@@ -24,7 +26,7 @@ export interface IntentResult {
 
 // ─── System prompt ────────────────────────────────────────────────────────────
 
-const SYSTEM_PROMPT = `You are a Windows automation assistant. Return a JSON array of actions for the user's intent. Each action needs exactly: type, payload, reason. Type must be one of: open_app, open_url, set_volume, enable_focus_assist, disable_focus_assist, open_file, search_youtube, search_web, kill_app.
+const SYSTEM_PROMPT = `You are a Windows automation assistant. Return a JSON array of actions for the user's intent. Each action needs exactly: type, payload, reason (and targetFilePath if type is generate_code). Type must be one of: open_app, open_url, set_volume, enable_focus_assist, disable_focus_assist, open_file, search_youtube, search_web, kill_app, generate_code.
 
 SINGLE APP OPEN RULES — critical, no exceptions:
 - "open chrome" → return EXACTLY ONE action: open_app chrome. Nothing else.
@@ -38,6 +40,7 @@ MULTI-ACTION RULES — only return multiple actions when the intent clearly requ
 - User says watch/play video/movie → TWO actions: set_volume payload 40, then search_youtube with the title
 - User says study/focus/work mode → TWO actions: enable_focus_assist payload focus, then set_volume payload 30
 - User says open a file or folder or document or notes → ONE action: open_file with the name they mentioned
+- User says write code or create a project/file for code (e.g. "write binary search in cpp", "create a react component") → ONE action: generate_code. The payload MUST be the specific coding prompt (e.g. "binary search logic in C++"). You MUST also include a 'targetFilePath' property with the requested filename (e.g. "binary_search.cpp", "index.html").
 
 OTHER RULES:
 - open_app payload is just the app name in lowercase
@@ -47,13 +50,7 @@ OTHER RULES:
 
 // ─── Fallback ─────────────────────────────────────────────────────────────────
 
-const FALLBACK: IntentAction[] = [
-  {
-    type: 'search_web',
-    payload: 'how to fix intent',
-    reason: 'Fallback due to error',
-  },
-]
+const FALLBACK: IntentAction[] = []
 
 // ─── Main function ────────────────────────────────────────────────────────────
 

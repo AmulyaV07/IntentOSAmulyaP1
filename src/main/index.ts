@@ -13,8 +13,10 @@ import {
   openUrl,
   searchYouTube,
   searchWeb,
+  generateCode,
 } from '../executors/osExecutor'
 import { smartOpen } from '../executors/fileExecutor'
+import { GlobalKeyboardListener } from 'node-global-key-listener'
 
 const isDev = process.env.NODE_ENV === 'development'
 
@@ -104,8 +106,22 @@ function createWindow(): void {
   // ── Blur → auto-hide (suppressed while actions are executing) ───────────
   win.on('blur', () => { if (!isExecuting) win?.hide() })
 
-  // ── Global hotkey: Ctrl+Space ─────────────────────────────────────────────
-  globalShortcut.register('Control+Space', toggleWindow)
+  // ── Global hotkey: Double-Tap Space ───────────────────────────────────────
+  const v = new GlobalKeyboardListener()
+  let lastSpaceTime = 0
+
+  v.addListener(function (e, down) {
+    if (e.state === 'DOWN' && e.name === 'SPACE') {
+      const now = Date.now()
+      // If tapped twice within 400ms
+      if (now - lastSpaceTime < 400) {
+        toggleWindow()
+        lastSpaceTime = 0
+      } else {
+        lastSpaceTime = now
+      }
+    }
+  })
 
   // ── System tray ───────────────────────────────────────────────────────────
   const iconPath = path.join(app.getAppPath(), 'src', 'assets', 'icon.png')
@@ -204,6 +220,9 @@ ipcMain.on('intent', (_event, text: string) => {
             case 'open_file':
               await smartOpen(String(action.payload))
               break
+            case 'generate_code':
+              await generateCode(String(action.payload), action.targetFilePath)
+              break
             default:
               console.log(`[main] Unknown action type: '${action.type}' — skipping`)
           }
@@ -225,13 +244,7 @@ ipcMain.on('intent', (_event, text: string) => {
     .catch((err: unknown) => {
       console.error('[main] intent handler error:', err)
       sender.send('intent-result', {
-        actions: [
-          {
-            type: 'search_web',
-            payload: 'how to fix intent',
-            reason: 'Fallback due to error',
-          },
-        ],
+        actions: [],
         summary: 'Error — fallback used',
       })
     })
