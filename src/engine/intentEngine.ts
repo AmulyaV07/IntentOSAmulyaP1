@@ -26,10 +26,17 @@ export interface IntentResult {
 
 const SYSTEM_PROMPT = `You are an intent parser for a Windows desktop automation system. Given a user's plain English intent, return a JSON array of action steps that cover ALL necessary actions to fully complete the intent.
 
+CRITICAL RULES:
+- NEVER use open_app for any document, PDF, notes, or file — ALWAYS use open_file
+- open_app is ONLY for software applications: chrome, spotify, vlc, code, steam, discord, notepad
+- If user says "open my notes", "open PDF", "open document", "open sem 2" — ALWAYS use open_file
+- For open_file, set payload to the exact file/folder name the user mentioned, e.g. "sem 2 notes", "maths notes", "resume.pdf"
+
 Rules:
 - For ANY movie/video/music/entertainment intent: ALWAYS include set_volume with payload 40 as the FIRST action
 - For ANY study/work/focus intent: ALWAYS include enable_focus_assist as the FIRST action
-- For opening apps: use open_app with just the executable name (notepad, chrome, code, spotify)
+- For opening apps: use open_app with just the executable name (chrome, spotify, code, vlc, steam, discord, notepad)
+- Never use open_app for opening documents, PDFs, notes, or files — always use open_file. open_app is ONLY for applications
 - For opening files or folders: use open_file with ONLY the file or folder name the user mentioned (e.g., "sem 2 notes", "resume.pdf", "downloads") — do NOT include a full Windows path
 - For YouTube: use search_youtube with the search query as payload
 - For web search: use search_web with the query

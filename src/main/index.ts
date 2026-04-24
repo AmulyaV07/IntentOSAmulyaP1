@@ -2,6 +2,7 @@ import 'dotenv/config'
 import { app, BrowserWindow, screen, ipcMain } from 'electron'
 import path from 'path'
 import { parseIntent } from '../engine/intentEngine'
+import { saveSession, getContext } from '../engine/memory'
 import {
   setVolume,
   enableFocusAssist,
@@ -80,7 +81,10 @@ ipcMain.on('intent', (_event, text: string) => {
 
   const sender = _event.sender
 
-  parseIntent(text, '')
+  const context = getContext()
+  console.log('[main] memory context:', context)
+
+  parseIntent(text, context)
     .then(async (result) => {
       console.log('[main] intent result:', result.summary)
 
@@ -124,6 +128,9 @@ ipcMain.on('intent', (_event, text: string) => {
           console.error(`[main] action '${action.type}' threw:`, actionErr)
         }
       }
+
+      // ── Persist session to memory ──────────────────────────────────────
+      saveSession(text, result.actions)
 
       // ── Reply to renderer after all actions complete ───────────────────
       sender.send('intent-result', result)

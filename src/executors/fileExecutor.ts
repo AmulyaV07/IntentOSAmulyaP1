@@ -1,116 +1,71 @@
 import { exec } from 'child_process'
-import fs from 'fs'
-import path from 'path'
-import os from 'os'
+import * as fs from 'fs'
+import * as path from 'path'
 
-// ─── Locations to search (in order) ──────────────────────────────────────────
-
-const home = os.homedir() // e.g. C:\Users\91766
-
-const SEARCH_LOCATIONS = [
-  path.join(home, 'Desktop'),
-  path.join(home, 'Documents'),
-  path.join(home, 'Downloads'),
-  path.join(home, 'OneDrive', 'Desktop'),
-  path.join(home, 'OneDrive', 'Documents'),
-]
-
-// ─── Exec helper (uses cmd.exe — required for `start` shell builtin) ──────────
-
-function runCmd(cmd: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    console.log('[fileExecutor] cmd:', cmd)
-    exec(cmd, { shell: 'cmd.exe' }, (error, stdout, stderr) => {
-      if (error) {
-        console.error('[fileExecutor] cmd error:', stderr || error.message)
-        reject(new Error(stderr || error.message))
-      } else {
-        console.log('[fileExecutor] cmd output:', stdout.trim() || '(no output)')
-        resolve(stdout.trim())
-      }
+const run = (cmd: string): Promise<string> =>
+  new Promise((resolve, reject) => {
+    exec(cmd, (err, stdout, stderr) => {
+      if (err) reject(stderr || err.message)
+      else resolve(stdout)
     })
   })
-}
 
-// ─── 1. openFile — open a fully-qualified path directly ───────────────────────
+const SEARCH_ROOTS = [
+  process.env.USERPROFILE + '\\Desktop',
+  process.env.USERPROFILE + '\\Documents',
+  process.env.USERPROFILE + '\\Downloads',
+  process.env.USERPROFILE + '\\OneDrive\\Desktop',
+  process.env.USERPROFILE + '\\OneDrive\\Documents',
+  process.env.USERPROFILE + '\\OneDrive\\Downloads',
+]
 
-export async function openFile(filePath: string): Promise<void> {
-  console.log('[fileExecutor] openFile:', filePath)
-  try {
-    // Use explorer.exe for folders, start for files — Start "" handles both
-    await runCmd(`start "" "${filePath}"`)
-    console.log(`[fileExecutor] openFile: '${filePath}' opened`)
-  } catch (err) {
-    console.error('[fileExecutor] openFile error:', err)
-  }
-}
+function searchRecursive(dir: string, term: string, depth = 0): string | null {
+  if (depth > 3) return null
+  let items: fs.Dirent[]
+  try { items = fs.readdirSync(dir, { withFileTypes: true }) }
+  catch { return null }
 
-// ─── 2. findAndOpenFile — fuzzy search across common locations ────────────────
-
-export async function findAndOpenFile(filename: string): Promise<void> {
-  console.log('[fileExecutor] findAndOpenFile:', filename)
-
-  const term = filename.toLowerCase().replace(/\s+/g, '')
-
-  for (const location of SEARCH_LOCATIONS) {
-    // Skip locations that don't exist on this machine
-    if (!fs.existsSync(location)) {
-      console.log('[fileExecutor] location not found, skipping:', location)
-      continue
-    }
-
-    let entries: string[]
-    try {
-      entries = fs.readdirSync(location)
-    } catch {
-      console.log('[fileExecutor] cannot read:', location)
-      continue
-    }
-
-    // Case-insensitive, space-normalised partial match
-    const match = entries.find((entry) =>
-      entry.toLowerCase().replace(/\s+/g, '').includes(term),
-    )
-
-    if (match) {
-      const fullPath = path.join(location, match)
-      console.log(`[fileExecutor] found '${match}' in ${location}`)
-      await openFile(fullPath)
-      return
+  // first pass — exact contains match at this level
+  for (const item of items) {
+    if (item.name.toLowerCase().includes(term.toLowerCase())) {
+      return path.join(dir, item.name)
     }
   }
 
-  // ── Not found anywhere — fall back to Google search ───────────────────────
-  console.log(`[fileExecutor] '${filename}' not found in any location — opening web search`)
-  const encoded = encodeURIComponent(filename)
-  const searchUrl = `https://www.google.com/search?q=${encoded}`
-  try {
-    await runCmd(`start "" "${searchUrl}"`)
-  } catch (err) {
-    console.error('[fileExecutor] fallback search error:', err)
+  // second pass — go into subfolders
+  for (const item of items) {
+    if (item.isDirectory() && !item.name.startsWith('.') && !item.name.startsWith('$')) {
+      const found = searchRecursive(path.join(dir, item.name), term, depth + 1)
+      if (found) return found
+    }
   }
+  return null
 }
-
-// ─── 3. smartOpen — main entry point called by the action router ──────────────
 
 export async function smartOpen(payload: string): Promise<void> {
-  console.log('[fileExecutor] smartOpen:', payload)
+  console.log('smartOpen called with:', payload)
 
-  const p = payload.trim()
-
-  // Full Windows path (absolute) — open directly
-  if (/^[A-Za-z]:[/\\]/.test(p)) {
-    await openFile(p)
-    return
+  // try to find it
+  let foundPath: string | null = null
+  for (const root of SEARCH_ROOTS) {
+    foundPath = searchRecursive(root, payload)
+    if (foundPath) break
   }
 
-  // Known file extension — search by filename
-  const FILE_EXTS = ['.pdf', '.docx', '.txt', '.xlsx', '.pptx', '.doc', '.csv', '.zip']
-  if (FILE_EXTS.some((ext) => p.toLowerCase().endsWith(ext))) {
-    await findAndOpenFile(p)
-    return
+  if (foundPath) {
+    console.log('Found at:', foundPath)
+    await run(`powershell -c "Invoke-Item '${foundPath.replace(/'/g, "''")}'"`).catch(e => {
+      // fallback if Invoke-Item fails
+      exec(`explorer "${foundPath}"`)
+    })
+  } else {
+    console.log('Not found, opening explorer to search')
+    exec(`explorer /root,"${SEARCH_ROOTS[1]}"`)
   }
+}
 
-  // Otherwise treat as folder/generic name — fuzzy search
-  await findAndOpenFile(p)
+export async function openFile(filePath: string): Promise<void> {
+  await run(`powershell -c "Invoke-Item '${filePath.replace(/'/g, "''")}'"`).catch(() => {
+    exec(`explorer "${filePath}"`)
+  })
 }
