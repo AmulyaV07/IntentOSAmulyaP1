@@ -1,12 +1,18 @@
 import { useState, useEffect, useRef, useCallback, KeyboardEvent, CSSProperties } from 'react'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
-const H_COLLAPSED = 80
-const H_EXPANDED = 260
-const H_WITH_HISTORY = 360   // history panel adds ~100px
-const H_WITH_RESUME = 116    // resume suggestion banner
+const H_COLLAPSED     = 80
+const H_EXPANDED      = 260
+const H_WITH_HISTORY  = 360
+const H_WITH_RESUME   = 116
 const AUTO_COLLAPSE_MS = 5000
-const TRANSITION_MS = 300
+const TRANSITION_MS   = 300
+
+const LOADING_MESSAGES = [
+  'Understanding your intent...',
+  'Planning actions...',
+  'Executing...',
+]
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type Phase = 'idle' | 'loading' | 'result'
@@ -18,15 +24,38 @@ interface HistorySession {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function timeAgo(isoString: string): string {
-  const diff = Date.now() - new Date(isoString).getTime()
+  const diff  = Date.now() - new Date(isoString).getTime()
   const mins  = Math.floor(diff / 60_000)
   const hours = Math.floor(diff / 3_600_000)
   const days  = Math.floor(diff / 86_400_000)
   if (mins  <  1) return 'just now'
   if (mins  < 60) return `${mins}m ago`
   if (hours < 24) return `${hours}h ago`
-  if (days  ===1) return 'yesterday'
+  if (days  === 1) return 'yesterday'
   return `${days} days ago`
+}
+
+/** Convert raw "type: payload" strings into friendly human-readable labels */
+function friendlyAction(raw: string): string {
+  const colon = raw.indexOf(':')
+  if (colon === -1) return raw
+  const type    = raw.slice(0, colon).trim()
+  const payload = raw.slice(colon + 1).trim()
+
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+  switch (type) {
+    case 'open_app':            return `Opening ${cap(payload)}`
+    case 'open_url':            return `Opening ${payload}`
+    case 'open_file':           return `Opening "${payload}"`
+    case 'set_volume':          return `Setting volume to ${payload}%`
+    case 'enable_focus_assist': return 'Focus mode enabled'
+    case 'disable_focus_assist':return 'Focus mode disabled'
+    case 'search_youtube':      return `Searching YouTube for "${cap(payload)}"`
+    case 'search_web':          return `Searching the web for "${payload}"`
+    case 'kill_app':            return `Closing ${cap(payload)}`
+    default:                    return raw
+  }
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -37,38 +66,67 @@ const App = () => {
   const [cardVisible,  setCardVisible]  = useState(false)
   const [sessionIndex, setSessionIndex] = useState(0)
 
+  // Loading cycling text
+  const [loadingMsgIdx, setLoadingMsgIdx] = useState(0)
+
   // History panel
-  const [historyOpen,    setHistoryOpen]    = useState(false)
-  const [historyItems,   setHistoryItems]   = useState<HistorySession[]>([])
-  const [historyLoaded,  setHistoryLoaded]  = useState(false)
+  const [historyOpen,   setHistoryOpen]   = useState(false)
+  const [historyItems,  setHistoryItems]  = useState<HistorySession[]>([])
+  const [historyLoaded, setHistoryLoaded] = useState(false)
 
   // Resume suggestion
-  const [resumeIntent, setResumeIntent] = useState<string | null>(null)
+  const [resumeIntent,    setResumeIntent]    = useState<string | null>(null)
   const [resumeDismissed, setResumeDismissed] = useState(false)
 
-  const inputRef = useRef<HTMLInputElement>(null)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Welcome message (shown once if no history)
+  const [showWelcome, setShowWelcome] = useState(false)
+
+  // Bar glow state: 'idle' | 'processing' | 'success'
+  const [barGlow, setBarGlow] = useState<'idle' | 'processing' | 'success'>('idle')
+
+  const inputRef     = useRef<HTMLInputElement>(null)
+  const timerRef     = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const loadingTimer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const clearTimer = () => {
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
   }
+  const clearLoadingTimer = () => {
+    if (loadingTimer.current) { clearInterval(loadingTimer.current); loadingTimer.current = null }
+  }
 
-  // ── On mount: load resume suggestion ─────────────────────────────────────
+  // ── On mount: load resume suggestion / welcome ────────────────────────────
   useEffect(() => {
     window.electronAPI.getHistory().then((sessions) => {
       if (sessions.length > 0) {
         const last = sessions[sessions.length - 1]
         setResumeIntent(last.intent)
+      } else {
+        // No history yet — show welcome message, fade after 3s
+        setShowWelcome(true)
+        setTimeout(() => setShowWelcome(false), 3000)
       }
-    }).catch(() => {})
+    }).catch(() => {
+      setShowWelcome(true)
+      setTimeout(() => setShowWelcome(false), 3000)
+    })
   }, [])
 
-  // ── Resize window based on active panels ─────────────────────────────────
-  const computeHeight = useCallback((
-    p: Phase,
-    hOpen: boolean,
-    hasResume: boolean,
-  ): number => {
+  // ── Loading message cycling ───────────────────────────────────────────────
+  useEffect(() => {
+    if (phase === 'loading') {
+      setLoadingMsgIdx(0)
+      loadingTimer.current = setInterval(() => {
+        setLoadingMsgIdx(i => (i + 1) % LOADING_MESSAGES.length)
+      }, 800)
+    } else {
+      clearLoadingTimer()
+    }
+    return clearLoadingTimer
+  }, [phase])
+
+  // ── Resize helpers ────────────────────────────────────────────────────────
+  const computeHeight = useCallback((p: Phase, hOpen: boolean, hasResume: boolean): number => {
     if (p === 'result') return H_EXPANDED
     if (hOpen) return H_WITH_HISTORY
     if (hasResume) return H_WITH_RESUME
@@ -83,9 +141,7 @@ const App = () => {
       setPhase('idle')
       setResults([])
       const showResume = !!resumeIntent && !resumeDismissed
-      window.electronAPI.resizeWindow(
-        computeHeight('idle', historyOpen, showResume)
-      )
+      window.electronAPI.resizeWindow(computeHeight('idle', historyOpen, showResume))
     }, TRANSITION_MS)
   }, [historyOpen, resumeIntent, resumeDismissed, computeHeight])
 
@@ -93,20 +149,16 @@ const App = () => {
   const toggleHistory = useCallback(async () => {
     const next = !historyOpen
     setHistoryOpen(next)
-
     if (next && !historyLoaded) {
       try {
         const sessions = await window.electronAPI.getHistory()
-        setHistoryItems([...sessions].reverse())   // newest first
+        setHistoryItems([...sessions].reverse())
         setHistoryLoaded(true)
       } catch { /* silent */ }
     }
-
     if (phase !== 'result') {
       const showResume = !!resumeIntent && !resumeDismissed
-      window.electronAPI.resizeWindow(
-        computeHeight('idle', next, showResume)
-      )
+      window.electronAPI.resizeWindow(computeHeight('idle', next, showResume))
     }
   }, [historyOpen, historyLoaded, phase, resumeIntent, resumeDismissed, computeHeight])
 
@@ -114,15 +166,18 @@ const App = () => {
   useEffect(() => {
     window.electronAPI.onIntentResult((actions, idx) => {
       clearTimer()
+      clearLoadingTimer()
       setResults(actions)
       setSessionIndex(idx)
       setPhase('result')
-      setHistoryLoaded(false)   // force refresh next time history opens
+      setHistoryLoaded(false)
+      setBarGlow('success')
+      setTimeout(() => setBarGlow('idle'), 800)
       window.electronAPI.resizeWindow(H_EXPANDED)
       timerRef.current = setTimeout(() => setCardVisible(true), 60)
       timerRef.current = setTimeout(collapse, AUTO_COLLAPSE_MS)
     })
-    return () => clearTimer()
+    return () => { clearTimer(); clearLoadingTimer() }
   }, [collapse])
 
   // ── Submit intent ─────────────────────────────────────────────────────────
@@ -133,6 +188,7 @@ const App = () => {
     clearTimer()
     setCardVisible(false)
     setHistoryOpen(false)
+    setBarGlow('processing')
     timerRef.current = setTimeout(() => {
       setResults([])
       window.electronAPI.resizeWindow(H_COLLAPSED)
@@ -178,8 +234,8 @@ const App = () => {
   return (
     <div className="shell">
 
-      {/* ── Command bar (always 80px tall) ── */}
-      <div className="command-bar">
+      {/* ── Command bar ── */}
+      <div className={`command-bar${barGlow === 'processing' ? ' bar-processing' : barGlow === 'success' ? ' bar-success' : ''}`}>
 
         {/* Search icon */}
         <span className="icon-search" aria-hidden>
@@ -206,10 +262,13 @@ const App = () => {
           aria-label="Intent input"
         />
 
-        {/* Pulsing dot loader */}
+        {/* Loading: cycling text + dots */}
         {phase === 'loading' && (
-          <div className="dot-loader" role="status" aria-label="Processing">
-            <span /><span /><span />
+          <div className="loading-area" role="status">
+            <span className="loading-text">{LOADING_MESSAGES[loadingMsgIdx]}</span>
+            <div className="dot-loader" aria-label="Processing">
+              <span /><span /><span />
+            </div>
           </div>
         )}
 
@@ -246,26 +305,25 @@ const App = () => {
         )}
       </div>
 
+      {/* ── Welcome message (first launch, no history) ── */}
+      {showWelcome && phase === 'idle' && (
+        <div className="welcome-msg" aria-live="polite">
+          ✦ IntentOS ready — tell me what you want to do
+        </div>
+      )}
+
       {/* ── Resume suggestion banner ── */}
       {showResumeBanner && (
         <div className="resume-banner">
           <span className="resume-label">Resume:</span>
           <span className="resume-intent">{resumeIntent}</span>
-          <button
-            id="resume-run-btn"
-            className="resume-run-btn"
-            onClick={handleResume}
-            aria-label="Run last intent again"
-          >
+          <button id="resume-run-btn" className="resume-run-btn" onClick={handleResume} aria-label="Run last intent again">
             ↵ Run
           </button>
           <button
             id="resume-dismiss-btn"
             className="resume-dismiss-btn"
-            onClick={() => {
-              setResumeDismissed(true)
-              window.electronAPI.resizeWindow(H_COLLAPSED)
-            }}
+            onClick={() => { setResumeDismissed(true); window.electronAPI.resizeWindow(H_COLLAPSED) }}
             aria-label="Dismiss suggestion"
           >
             ✕
@@ -298,10 +356,7 @@ const App = () => {
       )}
 
       {/* ── Result card ── */}
-      <div
-        className={`result-card${cardVisible ? ' visible' : ''}`}
-        aria-live="polite"
-      >
+      <div className={`result-card${cardVisible ? ' visible' : ''}`} aria-live="polite">
         <p className="result-label">Completed</p>
 
         {results.map((action, i) => (
@@ -316,11 +371,10 @@ const App = () => {
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             </span>
-            <span className="action-text">{action}</span>
+            <span className="action-text">{friendlyAction(action)}</span>
           </div>
         ))}
 
-        {/* Session counter badge */}
         {sessionIndex > 0 && (
           <p className="session-badge">Session {sessionIndex} saved to memory</p>
         )}

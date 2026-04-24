@@ -66,13 +66,115 @@ export async function disableFocusAssist(): Promise<void> {
 
 export async function openApp(appName: string): Promise<void> {
   console.log('[executor] Executing openApp:', appName)
-  const safe = appName.replace(/['"`;|&<>]/g, '').trim()
-  const cmd = `Start-Process '${safe}'`
+  const raw = appName.replace(/['"`;\|&<>]/g, '').trim().toLowerCase()
+
+  // ── Named app mappings — resolve common aliases before any search ──────────
+  const DIRECT: Record<string, string> = {
+    settings:    'ms-settings:',
+    calculator:  'calc',
+    calc:        'calc',
+    notepad:     'notepad',
+  }
+  const SEARCH_NAME: Record<string, string> = {
+    vscode:    'visual studio code',
+    'vs code': 'visual studio code',
+    code:      'visual studio code',
+    word:      'microsoft word',
+    excel:     'microsoft excel',
+    whatsapp:  'whatsapp',
+  }
+
+  // If it has a direct shell command, fire immediately and return
+  if (DIRECT[raw]) {
+    const target = DIRECT[raw]
+    console.log(`[executor] openApp '${raw}' → direct launch: ${target}`)
+    const { exec } = await import('child_process')
+    exec(`powershell -c "Start-Process '${target}'"`)
+    return
+  }
+
+  // Resolve search term (use alias if defined, otherwise use raw name)
+  const safe = SEARCH_NAME[raw] ?? raw
+
+  console.log(`[executor] openApp searching for: '${safe}'`)
+
+  const cmd = `
+    $name = '${safe}'
+    $launched = $false
+    $startMenuPaths = @(
+      "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs",
+      "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"
+    )
+
+    # Step 1a — Search Start Menu for exact *.lnk match
+    $lnk = Get-ChildItem -Path $startMenuPaths -Recurse \`
+      -Filter "*$name*.lnk" -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if ($lnk) {
+      Write-Output "Step1a found: $($lnk.FullName)"
+      Start-Process $lnk.FullName
+      $launched = $true
+    }
+
+    # Step 1b — Fallback: search Start Menu without extension (broader match)
+    if (-not $launched) {
+      $any = Get-ChildItem -Path $startMenuPaths -Recurse \`
+        -Filter "*$name*" -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.PSIsContainer } |
+        Select-Object -First 1
+      if ($any) {
+        Write-Output "Step1b found: $($any.FullName)"
+        Start-Process $any.FullName
+        $launched = $true
+      }
+    }
+
+    # Step 2 — Search WindowsApps folder for Store apps
+    if (-not $launched) {
+      $store = Get-ChildItem -Path "$env:USERPROFILE\\AppData\\Local\\Microsoft\\WindowsApps" \`
+        -Filter "*$name*.exe" -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+      if ($store) {
+        Write-Output "Step2 (WindowsApps) found: $($store.FullName)"
+        Start-Process $store.FullName
+        $launched = $true
+      }
+    }
+
+    # Step 3 — Direct Start-Process for PATH apps
+    if (-not $launched) {
+      try {
+        Start-Process $name -ErrorAction Stop
+        $launched = $true
+        Write-Output "Step3 (PATH direct): launched $name"
+      } catch {}
+    }
+
+    # Step 4 — Last resort: crawl .exe in install directories
+    if (-not $launched) {
+      $exe = Get-ChildItem \`
+        -Path "$env:LOCALAPPDATA", "$env:PROGRAMFILES", "$env:PROGRAMFILES(X86)" \`
+        -Recurse -Filter "*$name*.exe" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notmatch 'unins|setup|update|crash|helper' } |
+        Select-Object -First 1
+      if ($exe) {
+        Write-Output "Step4 (exe crawl) found: $($exe.FullName)"
+        Start-Process $exe.FullName
+        $launched = $true
+      }
+    }
+
+    if (-not $launched) {
+      Write-Output "trying direct launch: $name"
+      Start-Process $name
+    }
+  `
+
   try {
-    await run(cmd)
-    console.log(`[executor] openApp: '${safe}' launched`)
+    const out = await run(cmd)
+    console.log(`[executor] openApp '${safe}':`, out || 'done')
   } catch (err) {
-    console.error(`[executor] openApp '${safe}' error:`, err)
+    console.error(`[executor] openApp '${safe}' all steps failed:`, err)
   }
 }
 

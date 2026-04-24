@@ -1,5 +1,6 @@
 import 'dotenv/config'
-import { app, BrowserWindow, screen, ipcMain } from 'electron'
+import { app, BrowserWindow, screen, ipcMain, globalShortcut, Tray, Menu, nativeImage } from 'electron'
+import * as fs from 'fs'
 import path from 'path'
 import { parseIntent } from '../engine/intentEngine'
 import { saveSession, getContext, getRecentSessions } from '../engine/memory'
@@ -21,6 +22,51 @@ const WIN_WIDTH = 620
 const WIN_HEIGHT_COLLAPSED = 80
 
 let win: BrowserWindow | null = null
+let tray: Tray | null = null
+let isExecuting = false
+
+
+// ── Fade helpers ───────────────────────────────────────────────────────────
+function fadeIn(w: BrowserWindow, durationMs = 150): void {
+  const steps = 12
+  const delay = Math.round(durationMs / steps)
+  let step = 0
+  w.setOpacity(0)
+  w.show()
+  w.focus()
+  const t = setInterval(() => {
+    step++
+    w.setOpacity(Math.min(1, step / steps))
+    if (step >= steps) clearInterval(t)
+  }, delay)
+}
+
+function fadeOut(w: BrowserWindow, durationMs = 100): void {
+  const steps = 8
+  const delay = Math.round(durationMs / steps)
+  let step = 0
+  const startOpacity = w.getOpacity()
+  const t = setInterval(() => {
+    step++
+    const next = startOpacity * (1 - step / steps)
+    w.setOpacity(Math.max(0, next))
+    if (step >= steps) { clearInterval(t); w.hide(); w.setOpacity(1) }
+  }, delay)
+}
+
+function showWindow(): void {
+  if (!win) return
+  fadeIn(win)
+}
+
+function toggleWindow(): void {
+  if (!win) return
+  if (win.isVisible() && win.isFocused()) {
+    fadeOut(win)
+  } else {
+    showWindow()
+  }
+}
 
 function createWindow(): void {
   const { width: screenWidth } = screen.getPrimaryDisplay().workAreaSize
@@ -38,7 +84,7 @@ function createWindow(): void {
     maximizable: false,
     minimizable: false,
     fullscreenable: false,
-    show: false,
+    show: false,                         // starts hidden — tray-only until Ctrl+Space
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -55,9 +101,46 @@ function createWindow(): void {
     win.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 
-  win.once('ready-to-show', () => {
-    win?.show()
-  })
+  // ── Blur → auto-hide (suppressed while actions are executing) ───────────
+  win.on('blur', () => { if (!isExecuting) win?.hide() })
+
+  // ── Global hotkey: Ctrl+Space ─────────────────────────────────────────────
+  globalShortcut.register('Control+Space', toggleWindow)
+
+  // ── System tray ───────────────────────────────────────────────────────────
+  const iconPath = path.join(app.getAppPath(), 'src', 'assets', 'icon.png')
+  const icon = nativeImage.createFromPath(iconPath)
+  tray = new Tray(icon)
+  tray.setToolTip('IntentOS — Type your intent')
+
+  const memoryFile = `${process.env.USERPROFILE}\\.intentos\\memory.json`
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Show IntentOS',
+      click: showWindow,
+    },
+    { type: 'separator' },
+    {
+      label: 'Clear Memory',
+      click: () => {
+        try {
+          if (fs.existsSync(memoryFile)) fs.unlinkSync(memoryFile)
+          console.log('[tray] memory cleared')
+        } catch (e) {
+          console.error('[tray] could not clear memory:', e)
+        }
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit',
+      click: () => app.quit(),
+    },
+  ])
+
+  tray.setContextMenu(contextMenu)
+  tray.on('double-click', showWindow)
 }
 
 // ── IPC: window resize ─────────────────────────────────────────────────────
@@ -89,6 +172,7 @@ ipcMain.on('intent', (_event, text: string) => {
       console.log('[main] intent result:', result.summary)
 
       // ── Execute each action sequentially ──────────────────────────────
+      isExecuting = true
       for (const action of result.actions) {
         console.log('[main] ACTION:', action.type, '|', action.payload)
         try {
@@ -129,6 +213,8 @@ ipcMain.on('intent', (_event, text: string) => {
         }
       }
 
+      isExecuting = false
+
       // ── Persist session to memory ──────────────────────────────────────
       saveSession(text, result.actions)
       const sessionIndex = getRecentSessions(20).length
@@ -162,10 +248,12 @@ ipcMain.handle('get-history', () => {
 // ── Lifecycle ──────────────────────────────────────────────────────────────
 app.whenReady().then(createWindow)
 
+// Keep the process alive when the window is closed — tray keeps it running
 app.on('window-all-closed', () => {
-  app.quit()
+  // Do NOT quit; tray icon keeps the app alive
 })
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow()
+// Unregister hotkeys cleanly before the process exits
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
 })

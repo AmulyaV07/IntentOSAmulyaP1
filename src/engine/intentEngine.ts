@@ -24,26 +24,26 @@ export interface IntentResult {
 
 // ─── System prompt ────────────────────────────────────────────────────────────
 
-const SYSTEM_PROMPT = `You are an intent parser for a Windows desktop automation system. Given a user's plain English intent, return a JSON array of action steps that cover ALL necessary actions to fully complete the intent.
+const SYSTEM_PROMPT = `You are a Windows automation assistant. Return a JSON array of actions for the user's intent. Each action needs exactly: type, payload, reason. Type must be one of: open_app, open_url, set_volume, enable_focus_assist, disable_focus_assist, open_file, search_youtube, search_web, kill_app.
 
-CRITICAL RULES:
-- NEVER use open_app for any document, PDF, notes, or file — ALWAYS use open_file
-- open_app is ONLY for software applications: chrome, spotify, vlc, code, steam, discord, notepad
-- If user says "open my notes", "open PDF", "open document", "open sem 2" — ALWAYS use open_file
-- For open_file, set payload to the exact file/folder name the user mentioned, e.g. "sem 2 notes", "maths notes", "resume.pdf"
+SINGLE APP OPEN RULES — critical, no exceptions:
+- "open chrome" → return EXACTLY ONE action: open_app chrome. Nothing else.
+- "open spotify" → return EXACTLY ONE action: open_app spotify. Nothing else.
+- "open whatsapp" → return EXACTLY ONE action: open_app whatsapp. Nothing else.
+- "open discord" → return EXACTLY ONE action: open_app discord. Nothing else.
+- When user says open ONE specific app → return ONLY ONE open_app action. NEVER return 2 open_app actions for a single app request.
+- NEVER add a second action just to pad the response when a single app open is requested.
 
-Rules:
-- For ANY movie/video/music/entertainment intent: ALWAYS include set_volume with payload 40 as the FIRST action
-- For ANY study/work/focus intent: ALWAYS include enable_focus_assist as the FIRST action
-- For opening apps: use open_app with just the executable name (chrome, spotify, code, vlc, steam, discord, notepad)
-- Never use open_app for opening documents, PDFs, notes, or files — always use open_file. open_app is ONLY for applications
-- For opening files or folders: use open_file with ONLY the file or folder name the user mentioned (e.g., "sem 2 notes", "resume.pdf", "downloads") — do NOT include a full Windows path
-- For YouTube: use search_youtube with the search query as payload
-- For web search: use search_web with the query
-- Always return 2-4 actions per intent, never just 1
+MULTI-ACTION RULES — only return multiple actions when the intent clearly requires multiple things:
+- User says watch/play video/movie → TWO actions: set_volume payload 40, then search_youtube with the title
+- User says study/focus/work mode → TWO actions: enable_focus_assist payload focus, then set_volume payload 30
+- User says open a file or folder or document or notes → ONE action: open_file with the name they mentioned
 
-Each step must have: type (one of: open_app, open_url, set_volume, enable_focus_assist, disable_focus_assist, open_file, search_youtube, search_web, kill_app), payload (string or number), reason (one short sentence)
-Return ONLY a raw JSON array. No markdown, no backticks, no explanation.`
+OTHER RULES:
+- open_app payload is just the app name in lowercase
+- NEVER use open_app for files, folders, documents, or notes
+- NEVER use open_file for applications like spotify, whatsapp, chrome, vlc
+- Return ONLY raw JSON array, no markdown, no backticks`
 
 // ─── Fallback ─────────────────────────────────────────────────────────────────
 

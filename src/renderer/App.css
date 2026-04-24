@@ -417,3 +417,106 @@ input#command-input::placeholder {
   color: rgba(255, 255, 255, 0.65);
 }
 
+/* ── Bar glow states ──────────────────────────────────────────────────────── */
+.command-bar.bar-processing {
+  border-color: rgba(124, 106, 247, 0.55);
+  box-shadow:
+    0 10px 40px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(124, 106, 247, 0.25),
+    0 0 18px rgba(124, 106, 247, 0.30);
+  animation: barPurplePulse 1.2s ease-in-out infinite;
+}
+
+.command-bar.bar-success {
+  border-color: rgba(74, 222, 128, 0.55);
+  box-shadow:
+    0 10px 40px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(74, 222, 128, 0.25),
+    0 0 18px rgba(74, 222, 128, 0.30);
+  animation: barGreenFlash 0.7s ease forwards;
+}
+
+@keyframes barPurplePulse {
+  0%, 100% {
+    box-shadow:
+      0 10px 40px rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(124, 106, 247, 0.20),
+      0 0 10px rgba(124, 106, 247, 0.20);
+  }
+  50% {
+    box-shadow:
+      0 10px 40px rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(124, 106, 247, 0.50),
+      0 0 28px rgba(124, 106, 247, 0.45);
+  }
+}
+
+@keyframes barGreenFlash {
+  0%   { box-shadow: 0 10px 40px rgba(0,0,0,.55), 0 0 22px rgba(74,222,128,.55); }
+  60%  { box-shadow: 0 10px 40px rgba(0,0,0,.55), 0 0 10px rgba(74,222,128,.30); }
+  100% { box-shadow: 0 10px 40px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.07) inset; }
+}
+
+/* ── Loading area (cycling text + dots) ───────────────────────────────────── */
+.loading-area {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+
+.loading-text {
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(124, 106, 247, 0.70);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  animation: loadingTextFade 0.35s ease;
+}
+
+@keyframes loadingTextFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Result items — staggered 200ms per item ──────────────────────────────── */
+.result-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+
+  opacity: 0;
+  animation: itemSlideIn 0.28s ease forwards;
+  animation-delay: calc(var(--i, 0) * 200ms + 80ms);
+}
+
+.result-item:last-of-type {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+/* ── Welcome message ──────────────────────────────────────────────────────── */
+.welcome-msg {
+  width: 100%;
+  padding: 0 20px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+
+  font-size: 11.5px;
+  font-weight: 400;
+  color: rgba(124, 106, 247, 0.55);
+  letter-spacing: 0.015em;
+
+  animation: welcomeFadeInOut 3s ease forwards;
+}
+
+@keyframes welcomeFadeInOut {
+  0%   { opacity: 0; transform: translateY(-4px); }
+  15%  { opacity: 1; transform: translateY(0); }
+  70%  { opacity: 1; }
+  100% { opacity: 0; }
+}
