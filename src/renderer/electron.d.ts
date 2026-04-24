@@ -7,10 +7,13 @@ declare global {
       sendIntent: (text: string) => void
 
       /** Register a one-time listener for intent results from main */
-      onIntentResult: (callback: (actions: string[]) => void) => void
+      onIntentResult: (callback: (actions: string[], sessionIndex: number) => void) => void
 
       /** Ask main process to resize the Electron window */
       resizeWindow: (height: number) => void
+
+      /** Fetch recent session history from memory.json */
+      getHistory: () => Promise<{ intent: string; timestamp: string }[]>
 
       /** Generic send (legacy) */
       send: (channel: string, data?: unknown) => void

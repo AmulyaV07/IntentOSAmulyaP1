@@ -10,6 +10,12 @@ interface IntentAction {
 interface IntentResult {
   actions: IntentAction[]
   summary: string
+  sessionIndex?: number
+}
+
+interface HistorySession {
+  intent: string
+  timestamp: string
 }
 
 // ─── Bridge ───────────────────────────────────────────────────────────────────
@@ -19,20 +25,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.send('intent', text)
   },
 
-  onIntentResult: (callback: (actions: string[]) => void) => {
+  onIntentResult: (callback: (actions: string[], sessionIndex: number) => void) => {
     ipcRenderer.removeAllListeners('intent-result')
     ipcRenderer.on('intent-result', (_event, result: IntentResult | string[]) => {
       // Support both new { actions, summary } shape and legacy string[] shape
       if (Array.isArray(result)) {
-        callback(result as string[])
+        callback(result as string[], 0)
       } else {
         // Map each IntentAction to a readable display string for the UI
         const strings = result.actions.map(
           (a) => `${a.type}: ${String(a.payload)}`,
         )
-        callback(strings)
+        callback(strings, result.sessionIndex ?? 0)
       }
     })
+  },
+
+  // ── History ───────────────────────────────────────────────────────────────
+  getHistory: (): Promise<HistorySession[]> => {
+    return ipcRenderer.invoke('get-history')
   },
 
   // ── Window control ────────────────────────────────────────────────────────

@@ -2,7 +2,7 @@ import 'dotenv/config'
 import { app, BrowserWindow, screen, ipcMain } from 'electron'
 import path from 'path'
 import { parseIntent } from '../engine/intentEngine'
-import { saveSession, getContext } from '../engine/memory'
+import { saveSession, getContext, getRecentSessions } from '../engine/memory'
 import {
   setVolume,
   enableFocusAssist,
@@ -131,9 +131,10 @@ ipcMain.on('intent', (_event, text: string) => {
 
       // ── Persist session to memory ──────────────────────────────────────
       saveSession(text, result.actions)
+      const sessionIndex = getRecentSessions(20).length
 
       // ── Reply to renderer after all actions complete ───────────────────
-      sender.send('intent-result', result)
+      sender.send('intent-result', { ...result, sessionIndex })
     })
     .catch((err: unknown) => {
       console.error('[main] intent handler error:', err)
@@ -148,6 +149,14 @@ ipcMain.on('intent', (_event, text: string) => {
         summary: 'Error — fallback used',
       })
     })
+})
+
+// ── IPC: history fetch ────────────────────────────────────────────────────
+ipcMain.handle('get-history', () => {
+  return getRecentSessions(5).map((s) => ({
+    intent: s.intent,
+    timestamp: s.timestamp,
+  }))
 })
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────
